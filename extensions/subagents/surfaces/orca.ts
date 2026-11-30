@@ -117,19 +117,16 @@ export const orcaAdapter: SurfaceAdapter = {
     "Run pi inside an Orca terminal, with the `orca` CLI on PATH and the Orca app running.",
 
   create({ name, mode, fromSurface }: SurfaceCreateOptions): string {
-    if (mode === "tab") {
+    const from = fromSurface ?? process.env.ORCA_TERMINAL_HANDLE;
+    // Orca chats and chat workers have no terminal (their handle is `structworker_…` or unset), so
+    // there is nothing to split: open the subagent in a new terminal tab instead.
+    if (mode === "tab" || !from?.startsWith("term_")) {
       const args = ["terminal", "create", "--title", name, "--json"];
       const worktree = process.env.ORCA_WORKTREE_ID;
       if (worktree) args.push("--worktree", worktree);
       return extractOrcaHandle(orca(args));
     }
 
-    const from = fromSurface ?? process.env.ORCA_TERMINAL_HANDLE;
-    if (!from) {
-      throw new Error(
-        "ORCA_TERMINAL_HANDLE is not set; cannot resolve the terminal to split.",
-      );
-    }
     const direction = mode === "splitRight" ? "horizontal" : "vertical";
     return extractOrcaHandle(
       orca(["terminal", "split", "--terminal", from, "--direction", direction, "--json"]),

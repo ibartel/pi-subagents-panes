@@ -7,6 +7,9 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { decodeHandle, encodeHandle } from "../extensions/subagents/surfaces/types.ts";
 import {
   extractHerdrPaneId,
@@ -15,6 +18,7 @@ import {
 import {
   extractOrcaHandle,
   extractOrcaScreen,
+  orcaAdapter,
 } from "../extensions/subagents/surfaces/orca.ts";
 import {
   parseArchitectConfig,
@@ -257,5 +261,49 @@ describe("orca response parsing", () => {
       ),
       "a\nb",
     );
+  });
+});
+
+describe("orca create", () => {
+  // A fake `orca` on PATH that records its arguments and prints a new terminal's handle.
+  function withFakeOrca(handle: string | undefined, run: () => string): { args: string; result: string } {
+    const dir = mkdtempSync(join(tmpdir(), "fake-orca-"));
+    const log = join(dir, "args");
+    writeFileSync(
+      join(dir, "orca"),
+      `#!/bin/sh\necho "$@" >> "${log}"\necho '{"ok":true,"result":{"handle":"term_new"}}'\n`,
+    );
+    chmodSync(join(dir, "orca"), 0o755);
+    const saved = { PATH: process.env.PATH, handle: process.env.ORCA_TERMINAL_HANDLE, worktree: process.env.ORCA_WORKTREE_ID };
+    process.env.PATH = `${dir}:${saved.PATH}`;
+    if (handle === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
+    else process.env.ORCA_TERMINAL_HANDLE = handle;
+    delete process.env.ORCA_WORKTREE_ID;
+    try {
+      const result = run();
+      return { args: readFileSync(log, "utf8").trim(), result };
+    } finally {
+      process.env.PATH = saved.PATH;
+      if (saved.handle === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
+      else process.env.ORCA_TERMINAL_HANDLE = saved.handle;
+      if (saved.worktree !== undefined) process.env.ORCA_WORKTREE_ID = saved.worktree;
+    }
+  }
+
+  it("splits the parent terminal", () => {
+    const { args, result } = withFakeOrca("term_parent", () => orcaAdapter.create({ name: "s", mode: "splitRight" }));
+    assert.equal(args, "terminal split --terminal term_parent --direction horizontal --json");
+    assert.equal(result, "term_new");
+  });
+
+  it("opens a tab when the parent is an Orca chat worker, which can't be split", () => {
+    const { args, result } = withFakeOrca("structworker_abc", () => orcaAdapter.create({ name: "s", mode: "splitRight" }));
+    assert.equal(args, "terminal create --title s --json");
+    assert.equal(result, "term_new");
+  });
+
+  it("opens a tab when there is no parent terminal", () => {
+    const { args } = withFakeOrca(undefined, () => orcaAdapter.create({ name: "s", mode: "splitDown" }));
+    assert.equal(args, "terminal create --title s --json");
   });
 });
